@@ -44,7 +44,11 @@ for condition in conditions:
     labels[condition["id"]] = label
 fixed = st.query_params.get("condition")
 if config.get("review_only"):
-    selected = next(iter(labels)) if len(labels) == 1 else review_condition(conditions, feedback_levels, labels, fixed)
+    if len(labels) == 1:
+        selected = next(iter(labels))
+    else:
+        with st.expander("演示条件", expanded=False):
+            selected = review_condition(conditions, feedback_levels, labels, fixed)
     if len(labels) > 1 and fixed != selected:
         st.query_params["condition"] = selected
     run(preview_config(config), mode="demo", condition_id=selected)

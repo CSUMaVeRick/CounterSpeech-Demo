@@ -44,6 +44,25 @@ def questions(config, stage):
 
 
 def validate_study(config):
+    if "instant_questions" in config:
+        bank = config["instant_questions"]
+        posts = {p["id"] for p in config["stimuli"]["posts"]}
+        if not config.get("flow") or not isinstance(bank, list) or not bank:
+            raise ValueError("即时测量需要非空题库及前后测流程")
+        ids = set()
+        covered = set()
+        for q in bank:
+            targets = set(q.get("post_ids", posts))
+            options = q.get("options", [])
+            if (not q.get("id") or q["id"] in ids or not q.get("label") or
+                q.get("type") != "single_choice" or q.get("required") is not True or
+                not options or not all(isinstance(o, str) and o.strip() for o in options) or
+                len(options) != len(set(options)) or not targets or not targets <= posts):
+                raise ValueError("即时测量题目或适用帖子无效")
+            ids.add(q["id"])
+            covered.update(targets)
+        if covered != posts:
+            raise ValueError("每条帖子都需要即时测量")
     variables = config.get("variables", [])
     names = [v["name"] for v in variables]
     if len(names) != len(set(names)) or any(not re.fullmatch(r"[\w\u4e00-\u9fff]+", name) for name in names):
@@ -151,10 +170,14 @@ def question_order(config):
 
 
 def validate_answers(config, stage, answers):
-    if not isinstance(answers, dict) or set(answers) - {q["id"] for q in questions(config, stage)}:
+    return validate_question_answers(questions(config, stage), answers)
+
+
+def validate_question_answers(bank, answers):
+    if not isinstance(answers, dict) or set(answers) - {q["id"] for q in bank}:
         raise ValueError("回答格式或题目 ID 无效")
     clean = {}
-    for q in questions(config, stage):
+    for q in bank:
         value = answers.get(q["id"])
         if value is None or value == "" or value == []:
             if q["required"]:

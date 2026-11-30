@@ -14,13 +14,15 @@ export default function(component) {
   const sessionId = randomId();
   let postId = null, view = 'feed', seen = new Map(), met = new Set(), renderKey = '';
   const reviewExpandedPosts = new Set(), replyTargets = new Map(), drafts = new Map();
+  let readingPost = null, readingSince = null, remainingMs = 0, questionHost = null;
+  const instantDraft = new Map();
   const persist = () => {
     try { localStorage.setItem(storageKey, JSON.stringify(saved)); return true; }
     catch { root.textContent = '浏览器存储不可用，请允许此站点存储后刷新。'; return false; }
   };
   const transmit = () => send('packet', {token:saved.token, events:saved.events, attempt:randomId()});
   function emit(type, target = null, extra = {}) {
-    if (!state || state.phase==='submitted' || state.completed && type!=='post_submit' || saved.events.some(e=>['complete','pre_submit','post_submit'].includes(e.type))) return;
+    if (!state || state.phase==='submitted' || state.completed && !['continue_post','post_submit'].includes(type) || saved.events.some(e=>['complete','pre_submit','post_submit','consent_accept','consent_decline','begin_posts','continue_post'].includes(e.type))) return;
     saved.events.push({event_id:randomId(), type, target, session_id:sessionId,
       sequence:++saved.sequence, client_time:new Date().toISOString(), monotonic_ms:performance.now(),
       experiment_id:config.experiment_id, config_version:config.config_version,
@@ -153,11 +155,12 @@ export default function(component) {
     text.append(sub);row.append(avatar,text);return row;
   }
   function openPost(id) {
+    if(config.instant_questions?.length){root.querySelector('.post-card').scrollIntoView({block:'start'});return;}
     flushVisibility(); postId = id; view = 'detail'; replyTargets.delete(id);
     emit('post_open',id); render();
   }
   function toggleComments(id) {
-    if(view==='detail'){root.querySelector('.comments-panel').scrollIntoView({block:'start',behavior:'smooth'});return;}
+    if(view==='detail'||config.instant_questions?.length){root.querySelector('.comments-panel').scrollIntoView({block:'start',behavior:'smooth'});return;}
     flushVisibility();
     if (config.review_only) {
       if (reviewExpandedPosts.delete(id)) emit('post_leave',id);
@@ -193,7 +196,7 @@ export default function(component) {
     appendReactions(actions,item);
     card.append(actions);
     if(!detail&&expanded)card.append(commentPanel(item.id));
-    if (manualRead()) {
+    if (manualRead() && !config.instant_questions?.length) {
       const label = el('label','post-read');
       const checkbox = el('input');
       checkbox.type = 'checkbox';
@@ -280,14 +283,37 @@ export default function(component) {
       });
     }
   }
-  function questionnaire(stage) {
+  function questionnaire(stage, parent=root) {
     const wrap=el('section','questionnaire'),form=el('form','survey-form');
-    wrap.append(el('h1','',stage==='pre'?'基本信息':'阅读后的问题'));
-    wrap.append(el('p','muted',stage==='pre'?'请填写以下信息，确认后进入浏览环节。':'请回答以下问题并提交。'));
-    const bank=config.flow[stage].blocks.flatMap(b=>b.questions),readers=[];
-    for(const id of state.question_order[stage]) {
+    const instant=stage==='instant';
+    wrap.append(el('h1','',instant?'关于这条微博':stage==='pre'?'开始前的几个问题':'最后几个问题'));
+    if(!config.consent_pages)wrap.append(el('p','muted',instant?'请根据上方讨论作答。':stage==='pre'?'请填写以下信息，确认后进入浏览环节。':'请回答以下问题并提交。'));
+    const bank=instant?config.instant_questions.filter(q=>!q.post_ids||q.post_ids.includes(postId)):config.flow[stage].blocks.flatMap(b=>b.questions);
+    const readers=[];
+    for(const id of instant?bank.map(q=>q.id):state.question_order[stage]) {
       const q=bank.find(q=>q.id===id),field=el('fieldset','survey-question');
-      field.append(el('legend','',q.label+(q.required?' *':'')));
+      const legend=el('legend');field.append(legend);
+      if(instant && q.widget==='select_slider'){
+        const [prefix,suffix]=q.label.split('{user}');
+        legend.append(prefix,el('strong','rated-author','@'+post(postId).measure_names[id]),suffix);
+        const slider=el('input','rating-slider'),value=el('output','rating-value');
+        slider.type='range';slider.min='1';slider.max='7';slider.step='1';slider.name=id;
+        slider.setAttribute('aria-label',legend.textContent);
+        slider.value=instantDraft.get(id)??'4';
+        value.textContent=instantDraft.get(id)??'未选择';
+        const choose=()=>{
+          instantDraft.set(id,slider.value);value.textContent=slider.value;
+          slider.setCustomValidity('');
+          form.dispatchEvent(new Event('change'));
+        };
+        if(!instantDraft.has(id))slider.setCustomValidity('请选择评分');
+        slider.oninput=choose;slider.onpointerup=choose;
+        slider.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();choose();}};
+        const anchors=el('div','rating-anchors');
+        for(const label of ['1 完全不同意','4 既不同意也不反对','7 完全同意'])anchors.append(el('span','',label));
+        field.append(value,slider,anchors);readers.push(()=>[id,instantDraft.get(id)??null]);
+      } else {
+      legend.textContent=q.label+(q.required?' *':'');
       if(q.type==='location') {
         const selects=['省份','城市','区县'].map(label=>{const s=el('select');s.setAttribute('aria-label',label);s.required=q.required;field.append(s);return s;});
         const fill=(s,rows,label)=>{s.replaceChildren();const empty=el('option','',`请选择${label}`);empty.value='';s.append(empty);for(const row of rows){const o=el('option','',row.name);o.value=row.code;s.append(o);}};
@@ -295,6 +321,14 @@ export default function(component) {
         selects[0].onchange=()=>{const p=config.regions.find(p=>p.code===selects[0].value);fill(selects[1],p?.children||[],'城市');fill(selects[2],[],'区县');};
         selects[1].onchange=()=>{const p=config.regions.find(p=>p.code===selects[0].value);const c=p?.children.find(c=>c.code===selects[1].value);fill(selects[2],c?.children||[],'区县');};
         readers.push(()=>[id,selects[2].value || null]);
+      } else if(instant && q.type==='single_choice') {
+        const select=el('select');
+        select.name=id;select.required=q.required;select.setAttribute('aria-label',q.label);
+        const prompt=el('option','','请选择');prompt.value='';select.append(prompt);
+        for(const option of q.options) select.append(el('option','',option));
+        select.value=instantDraft.get(id)??'';
+        select.onchange=()=>instantDraft.set(id,select.value);
+        field.append(select);readers.push(()=>[id,select.value||null]);
       } else if(['single_choice','multiple_choice'].includes(q.type)) {
         const inputs=q.options.map(option=>{
           const label=el('label','survey-option'),input=el('input');input.type=q.type==='single_choice'?'radio':'checkbox';input.name=id;input.value=option;
@@ -307,21 +341,61 @@ export default function(component) {
         if(q.type==='number'){input.type='number';input.min=q.min??0;input.max=q.max??100;input.step='any';}else input.maxLength=q.max_length??1000;
         field.append(input);readers.push(()=>[id,input.value===''?null:q.type==='number'?Number(input.value):input.value]);
       }
+      }
       form.append(field);
     }
     const status=el('p','flow-error',server.error||'');status.setAttribute('role','alert');form.append(status);
-    const submit=el('button','primary',stage==='pre'?'确认并进入':'提交');submit.type='submit';form.append(submit);
-    form.onsubmit=e=>{e.preventDefault();const answers=Object.fromEntries(readers.map(read=>read()));if(!form.reportValidity())return;emit(stage==='pre'?'pre_submit':'post_submit',null,{answers});submit.disabled=true;status.textContent='正在保存，请稍候…';};
-    form.append(button('重试保存',transmit,'retry'));
-    wrap.append(form);root.append(wrap);
+    const submit=el('button','primary',instant?'保存并继续':stage==='pre'?'继续':'提交回答');submit.type='submit';form.append(submit);
+    const eventType=stage+'_submit';
+    submit.disabled=saved.events.some(e=>e.type===eventType);
+    if(instant){
+      const updateSubmit=()=>{submit.hidden=!form.checkValidity();};
+      form.addEventListener('change',updateSubmit);updateSubmit();
+    }
+    const retry=button('重试保存',transmit,'retry');
+    retry.hidden=(instant||config.consent_pages)&&!submit.disabled&&!server.error;
+    form.onsubmit=e=>{e.preventDefault();const answers=Object.fromEntries(readers.map(read=>read()));if(!form.reportValidity()||saved.events.some(e=>e.type===eventType))return;emit(eventType,instant?postId:null,{answers});submit.disabled=true;retry.hidden=false;status.textContent='正在保存，请稍候…';};
+    form.append(retry);
+    wrap.append(form);parent.append(wrap);
+  }
+  function updateReadingTime() {
+    if(!questionHost?.isConnected)return;
+    const now=performance.now();
+    if(readingSince!==null)remainingMs-=now-readingSince;
+    readingSince=document.visibilityState==='visible'?now:null;
+    if(remainingMs<=0 && readingSince!==null){
+      const host=questionHost;questionHost=null;readingSince=null;
+      host.replaceChildren();questionnaire('instant',host);
+    }
   }
   function render() {
     flushVisibility();
     root.replaceChildren(); root.className=`social theme-${config.environment.theme}`;
+    if(['consent','declined','reading_instruction','post_instruction'].includes(state.phase)){
+      const page=el('main','questionnaire transition-page');root.append(page);
+      const next=(label,kind)=>button(label,()=>emit(kind),'primary');
+      if(state.phase==='declined'){page.append(el('h1','','你已退出本次研究。'));return;}
+      if(state.phase==='consent'){
+        page.append(el('h1','','研究参与知情同意'));
+        for(const line of config.consent_text)page.append(el('p','',line));
+        const label=el('label','survey-option'),check=el('input');check.type='checkbox';
+        label.append(check,'我已阅读以上说明，并自愿参加本研究。');
+        const agree=next('同意并开始','consent_accept');agree.disabled=true;
+        check.onchange=()=>{agree.disabled=!check.checked;};
+        page.append(label,agree,button('不参加，退出',()=>emit('consent_decline'),'retry'));
+      }else if(state.phase==='reading_instruction'){
+        page.append(el('h1','','接下来，你会看到 '+condition.post_order.length+' 条模拟微博。'),el('p','','请按平时浏览微博的习惯阅读帖子和评论。每页停留 10 秒后，会出现 3 个简短问题。'),next('开始浏览','begin_posts'));
+      }else{
+        page.append(el('h1','','微博浏览已结束。'),el('p','','接下来，请回答最后几个问题。'),next('继续','continue_post'));
+      }
+      if(server.error)page.append(el('p','flow-error',server.error));
+      if(saved.events.length)page.append(button('重试保存',transmit,'retry'));
+      return;
+    }
     if(['pre','post'].includes(state.phase)){questionnaire(state.phase);return;}
     if(state.phase==='submitted') {
       const done=el('section','complete-card');
-      done.append(el('h1','','提交成功'),el('p','','感谢参与，本次回答已保存。'),el('p','',`完成码：${state.completion_code}`));
+      done.append(el('h1','','感谢参与！'),el('p','','你的回答已提交。'),el('p','',`完成码：${state.completion_code}`));
       if (server.completion_data) {
         done.classList.add('complete-card-data');
         const summary = el('pre','completion-json',JSON.stringify(server.completion_data,null,2));
@@ -335,6 +409,19 @@ export default function(component) {
       root.append(done);return;
     }
     const [name]=names[config.environment.theme];
+    if(config.instant_questions?.length){
+      postId=condition.post_order.find(id=>!state.instant_answers?.[id]);
+      const page=el('main','instant-page');
+      page.append(el('header','page-heading',name+' · '+(condition.post_order.indexOf(postId)+1)+' / '+condition.post_order.length));
+      page.append(postCard(post(postId),true),commentPanel(postId));
+      root.append(page);
+      if(readingPost!==postId){
+        readingPost=postId;remainingMs=10000;readingSince=null;instantDraft.clear();
+      }
+      questionHost=el('div');
+      if(!config.consent_pages)questionHost.append(el('p','reading-hint','请先阅读这条微博和评论，阅读满 10 秒后显示题目。'));
+      page.append(questionHost);updateReadingTime();refreshReactions();return;
+    }
     const header=el('header','topbar');
     const brand=el('div','brand',name);
     const home=iconButton('home','首页',()=>{if(postId)emit('post_leave',postId);postId=null;view='feed';render();},'header-home');
@@ -394,15 +481,16 @@ export default function(component) {
     if(!server.state) {root.textContent='正在连接实验环境…';transmit();return;}
     const first=!state, previousPhase=state?.phase;state=server.state;
     if (first && config.review_only) condition.post_order.forEach(id=>reviewExpandedPosts.add(id));
-    const key=JSON.stringify([config,state.comments,state.completed,state.phase,server.error]);
+    const previousPost=postId;
+    const key=JSON.stringify([config,state.comments,state.instant_answers,state.completed,state.phase,server.error]);
     if(key!==renderKey){
       renderKey=key;render();
-      if (previousPhase && previousPhase !== state.phase) root.scrollIntoView({block:'start'});
+      if (previousPhase && (previousPhase !== state.phase || previousPost!==postId)) root.scrollIntoView({block:'start'});
     } else {refreshReactions();updateStatus();}
     if(first) emit('session_start');
   }};
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')flushVisibility();});
+  document.addEventListener('visibilitychange',()=>{updateReadingTime();if(document.visibilityState!=='visible')flushVisibility();});
   // shortcut: a bounded 100 ms visibility sampler, use observer-assisted measurement if scale requires it.
-  const timer=setInterval(()=>{if(!root.isConnected){clearInterval(timer);return;}measure();},100);
+  const timer=setInterval(()=>{if(!root.isConnected){clearInterval(timer);return;}updateReadingTime();measure();},100);
   root.app.update(data,setStateValue);
 }

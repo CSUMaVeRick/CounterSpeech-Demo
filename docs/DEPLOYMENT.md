@@ -2,6 +2,20 @@
 
 本页说明从 Git 仓库部署当前审阅版。Linux 示例采用单实例运行。Windows Server 可按下节启动，也支持使用 Git bundle 离线更新。
 
+## 逐帖问卷与回收
+
+当前演示使用服务器本地 SQLite。请将 `data/` 放在重启或重新部署后仍保留的磁盘上。演示入口写入 `data/demo.sqlite3`，正式入口使用独立的 `data/responses.sqlite3`。在同一个项目目录另开进程运行 `uv run --frozen streamlit run data_view.py --server.address 127.0.0.1 --server.port 8503`，并在启动前为该进程设置 `RESEARCHER_PASSWORD`。登录监看页，选择“固定条件演示”，每五秒更新一次。
+
+每个会话在 `sessions` 中保存当时的配置快照、条件、帖子顺序和前后测答案。每按一次“保存并继续”，服务器按帖子 ID 校验适用题目，将该页答案与 `instant_submit` 事件一起提交到同一事务。事件主键为会话与事件 ID 的组合，重发同一提交只记录一次。刷新后从下一张未提交的帖子继续。当前页尚未提交的选项只在页面中保留。
+
+分析用视图 `instant_responses` 每行对应一个会话在一条帖子上的一道题，字段包含会话标识、条件、配置版本、帖子 ID、题号、原始选项及服务器接收时间（UTC）。通过 `participant = sessions.token_hash` 关联会话，使用配置快照还原题干及反驳文本。要查看逐帖回收量，可运行：
+
+```sql
+SELECT condition_id, post_id, COUNT(DISTINCT participant) AS submitted_pages
+FROM instant_responses
+GROUP BY condition_id, post_id;
+```
+
 ## Windows Server
 
 在服务器上克隆仓库，进入项目目录，在 PowerShell 中运行：

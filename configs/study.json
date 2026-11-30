@@ -1,12 +1,12 @@
 {
   "schema_version": "0.1",
   "experiment_id": "counter_speech_marriage_parenthood",
-  "config_version": "harmful-speech-review-20261109-v7",
+  "config_version": "weibo-three-ratings-v2",
   "review_only": true,
   "environment": {
     "theme": "weibo",
     "completion_mode": "post_read",
-    "show_completion_data": true,
+    "show_completion_data": false,
     "mask_background_reaction_counts": true,
     "enabled_actions": [
       "like",
@@ -145,20 +145,77 @@
     "material_status": "三套婚育议题材料，每条有害评论配三版反驳草案，供审阅与预测试。"
   },
   "counter_feedback_levels": {
-    "none": {"label": "无反馈", "initial_likes": 0, "initial_dislikes": 0},
-    "likes": {"label": "很多赞", "initial_likes": 72, "initial_dislikes": 0},
-    "mixed": {"label": "很多赞和踩", "initial_likes": 72, "initial_dislikes": 64}
+    "none": {
+      "label": "无反馈",
+      "initial_likes": 0,
+      "initial_dislikes": 0
+    },
+    "likes": {
+      "label": "很多赞",
+      "initial_likes": 72,
+      "initial_dislikes": 0
+    },
+    "mixed": {
+      "label": "很多赞和踩",
+      "initial_likes": 72,
+      "initial_dislikes": 64
+    }
   },
   "conditions": [
-    {"id": "review_fact", "label": "事实反驳", "counter_strategy": "fact", "counter_feedback": "none"},
-    {"id": "review_fact_likes", "label": "事实反驳", "counter_strategy": "fact", "counter_feedback": "likes"},
-    {"id": "review_fact_mixed", "label": "事实反驳", "counter_strategy": "fact", "counter_feedback": "mixed"},
-    {"id": "review_empathy", "label": "同理心", "counter_strategy": "empathy", "counter_feedback": "none"},
-    {"id": "review_empathy_likes", "label": "同理心", "counter_strategy": "empathy", "counter_feedback": "likes"},
-    {"id": "review_empathy_mixed", "label": "同理心", "counter_strategy": "empathy", "counter_feedback": "mixed"},
-    {"id": "review_direct", "label": "直接回骂", "counter_strategy": "direct", "counter_feedback": "none"},
-    {"id": "review_direct_likes", "label": "直接回骂", "counter_strategy": "direct", "counter_feedback": "likes"},
-    {"id": "review_direct_mixed", "label": "直接回骂", "counter_strategy": "direct", "counter_feedback": "mixed"}
+    {
+      "id": "review_fact",
+      "label": "事实反驳",
+      "counter_strategy": "fact",
+      "counter_feedback": "none"
+    },
+    {
+      "id": "review_fact_likes",
+      "label": "事实反驳",
+      "counter_strategy": "fact",
+      "counter_feedback": "likes"
+    },
+    {
+      "id": "review_fact_mixed",
+      "label": "事实反驳",
+      "counter_strategy": "fact",
+      "counter_feedback": "mixed"
+    },
+    {
+      "id": "review_empathy",
+      "label": "同理心",
+      "counter_strategy": "empathy",
+      "counter_feedback": "none"
+    },
+    {
+      "id": "review_empathy_likes",
+      "label": "同理心",
+      "counter_strategy": "empathy",
+      "counter_feedback": "likes"
+    },
+    {
+      "id": "review_empathy_mixed",
+      "label": "同理心",
+      "counter_strategy": "empathy",
+      "counter_feedback": "mixed"
+    },
+    {
+      "id": "review_direct",
+      "label": "直接回骂",
+      "counter_strategy": "direct",
+      "counter_feedback": "none"
+    },
+    {
+      "id": "review_direct_likes",
+      "label": "直接回骂",
+      "counter_strategy": "direct",
+      "counter_feedback": "likes"
+    },
+    {
+      "id": "review_direct_mixed",
+      "label": "直接回骂",
+      "counter_strategy": "direct",
+      "counter_feedback": "mixed"
+    }
   ],
   "variables": [],
   "flow": {
@@ -169,9 +226,49 @@
           "id": "pre_questions",
           "question_order": "fixed",
           "questions": [
-            {"id": "pre_1", "label": "前测1", "type": "single_choice", "required": true, "options": ["非常不同意", "不同意", "中立", "同意", "非常同意"]},
-            {"id": "pre_2", "label": "前测2", "type": "single_choice", "required": true, "options": ["非常不同意", "不同意", "中立", "同意", "非常同意"]},
-            {"id": "pre_3", "label": "前测3", "type": "single_choice", "required": true, "options": ["非常不同意", "不同意", "中立", "同意", "非常同意"]}
+            {
+              "id": "exp1",
+              "label": "过去12个月，你在社交平台上因公开表达不同意见而遭到过几次针对个人的嘲讽？",
+              "type": "single_choice",
+              "required": true,
+              "options": [
+                "0次",
+                "1次",
+                "2–3次",
+                "4次及以上",
+                "期间未公开表达不同意见"
+              ]
+            },
+            {
+              "id": "role1",
+              "label": "我认为照顾年幼孩子主要是母亲的责任。",
+              "type": "single_choice",
+              "required": true,
+              "options": [
+                "1 完全不同意",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7 完全同意"
+              ]
+            },
+            {
+              "id": "role2",
+              "label": "我认为女性到了适婚年龄就应该把结婚放在优先位置。",
+              "type": "single_choice",
+              "required": true,
+              "options": [
+                "1 完全不同意",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7 完全同意"
+              ]
+            }
           ]
         }
       ]
@@ -183,12 +280,100 @@
           "id": "post_questions",
           "question_order": "fixed",
           "questions": [
-            {"id": "post_1", "label": "后测1", "type": "single_choice", "required": true, "options": ["非常不同意", "不同意", "中立", "同意", "非常同意"]},
-            {"id": "post_2", "label": "后测2", "type": "single_choice", "required": true, "options": ["非常不同意", "不同意", "中立", "同意", "非常同意"]},
-            {"id": "post_3", "label": "后测3", "type": "single_choice", "required": true, "options": ["非常不同意", "不同意", "中立", "同意", "非常同意"]}
+            {
+              "id": "group1",
+              "label": "我认为女性无论年龄大小，都有权自己决定是否接受一段关系。",
+              "type": "single_choice",
+              "required": true,
+              "options": [
+                "1 完全不同意",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7 完全同意"
+              ]
+            },
+            {
+              "id": "group2",
+              "label": "我认为女性选择不生育也可以拥有完整的人生。",
+              "type": "single_choice",
+              "required": true,
+              "options": [
+                "1 完全不同意",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7 完全同意"
+              ]
+            }
           ]
         }
       ]
     }
-  }
+  },
+  "instant_questions": [
+    {
+      "widget": "select_slider",
+      "id": "stance1",
+      "options": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7"
+      ],
+      "label": "我赞同 {user} 发表的回复所表达的观点。",
+      "role": "counter_speech",
+      "required": true,
+      "type": "single_choice"
+    },
+    {
+      "widget": "select_slider",
+      "id": "manner1",
+      "options": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7"
+      ],
+      "label": "我认可 {user} 发表的回复所采用的表达方式。",
+      "role": "counter_speech",
+      "required": true,
+      "type": "single_choice"
+    },
+    {
+      "widget": "select_slider",
+      "id": "original_view1",
+      "options": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7"
+      ],
+      "label": "我赞同 {user} 发表的回复所表达的观点。",
+      "role": "harmful_speech",
+      "required": true,
+      "type": "single_choice"
+    }
+  ],
+  "consent_pages": true,
+  "consent_text": [
+    "我们是来自苏黎世大学、广州大学和北京师范大学的研究者，邀请你参加一项关于人们如何阅读和理解社交媒体讨论的研究。",
+    "你将先回答几个简短问题，再浏览 3 个模拟微博页面，并对帖子中的讨论作出评价。请根据自己的真实感受作答。预计用时［预测试后填写］分钟。",
+    "讨论涉及婚姻、生育和就业，部分留言含有针对女性的负面评价或较为尖锐的措辞。研究会记录你的问卷回答和模拟页面内的操作，例如点赞或点踩。",
+    "参与完全自愿。你可以随时关闭页面退出。退出前已提交数据的处理方式、数据用途与保存期限、访问与撤回方式：［正式招募前填写］。",
+    "研究联系人：［姓名及机构邮箱］"
+  ]
 }

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import ROOT
 from .records import completed_session_data
-from .study import question_order, regions, resolve, validate_answers, validate_study
+from .study import question_order, regions, resolve, validate_answers, validate_question_answers, validate_study
 
 THEMES = {"weibo", "xiaohongshu", "douyin", "bilibili", "zhihu"}
 
@@ -218,6 +218,15 @@ def connect(path):
             event_id TEXT NOT NULL, received_at TEXT NOT NULL, payload TEXT NOT NULL,
             PRIMARY KEY (participant, event_id)
         );
+        CREATE VIEW IF NOT EXISTS instant_responses AS
+        SELECT e.participant, e.event_id, e.received_at,
+               json_extract(e.payload, '$.experiment_id') AS experiment_id,
+               json_extract(e.payload, '$.config_version') AS config_version,
+               json_extract(e.payload, '$.condition_id') AS condition_id,
+               json_extract(e.payload, '$.target') AS post_id,
+               a.key AS question_id, a.value AS response
+        FROM events e, json_each(e.payload, '$.answers') a
+        WHERE json_extract(e.payload, '$.type') = 'instant_submit';
     """)
     return db
 
@@ -261,7 +270,7 @@ def exchange(path, config, packet, *, mode="preview", condition_id=None):
                         comment["initial_dislikes"] = feedback["initial_dislikes"]
                 state = {"likes": {}, "comments": [], "exposed": [], "completed": False, "mode": mode, "condition_id": selected["id"]}
                 if "flow" in config:
-                    state.update(phase="pre", question_order=question_order(config), pre_answers={}, post_answers={}, resolved_variables={})
+                    state.update(phase="consent" if config.get("consent_pages") else "pre", question_order=question_order(config), pre_answers={}, post_answers={}, resolved_variables={})
                 db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (participant, json.dumps(config, ensure_ascii=False), json.dumps(state)))
             condition = config["conditions"][0]
             posts = set(condition["post_order"])
@@ -278,18 +287,40 @@ def exchange(path, config, packet, *, mode="preview", condition_id=None):
                     ack.append(eid)
                     continue
                 kind, target = event.get("type"), event.get("target")
-                if state["completed"] and not (kind == "post_submit" and state.get("phase") == "post"):
+                phase = state.get("phase")
+                if state["completed"] and (phase, kind) not in {("post_instruction", "continue_post"), ("post", "post_submit")}:
                     raise ValueError("此环节已完成，不能再提交操作")
                 if target is not None and target not in allowed:
                     raise ValueError("目标不属于当前条件")
-                if "flow" in config and kind not in {"pre_submit", "post_submit", "session_start"} and state.get("phase") != "interaction":
+                transitions = {"consent_accept": ("consent", "pre"), "consent_decline": ("consent", "declined"),
+                               "begin_posts": ("reading_instruction", "interaction"), "continue_post": ("post_instruction", "post")}
+                if "flow" in config and kind not in transitions and kind not in {"pre_submit", "post_submit", "session_start"} and phase != "interaction":
                     raise ValueError("当前阶段不能进行此操作")
-                if kind == "pre_submit":
+                if kind in transitions:
+                    expected, following = transitions[kind]
+                    if phase != expected:
+                        raise ValueError("当前页面不能执行此操作")
+                    state["phase"] = following
+                elif kind == "pre_submit":
                     if state.get("phase") != "pre":
                         raise ValueError("前测已确认，不能修改")
                     answers = validate_answers(config, "pre", event.get("answers"))
                     config, values, templates = resolve(config, answers)
-                    state.update(pre_answers=answers, resolved_variables=values, template_texts=templates, phase="interaction")
+                    state.update(pre_answers=answers, resolved_variables=values, template_texts=templates,
+                                 phase="reading_instruction" if config.get("consent_pages") else "interaction")
+                elif kind == "instant_submit":
+                    order = condition["post_order"]
+                    submitted = state.setdefault("instant_answers", {})
+                    expected = next((pid for pid in order if pid not in submitted), None)
+                    if not config.get("instant_questions") or expected is None or target != expected:
+                        raise ValueError("请按顺序提交当前帖子的回答")
+                    bank = [q for q in config["instant_questions"] if target in q.get("post_ids", posts)]
+                    answers = validate_question_answers(bank, event.get("answers"))
+                    submitted[target] = answers
+                    event = {**event, "answers": answers}
+                    state.setdefault("read_posts", {})[target] = True
+                    if len(submitted) == len(order):
+                        state.update(completed=True, phase="post_instruction" if config.get("consent_pages") else "post")
                 elif kind == "post_submit":
                     if state.get("phase") != "post":
                         raise ValueError("请先完成交互")
@@ -330,6 +361,8 @@ def exchange(path, config, packet, *, mode="preview", condition_id=None):
                         if target not in state["exposed"]:
                             state["exposed"].append(target)
                 elif kind == "complete":
+                    if config.get("instant_questions"):
+                        raise ValueError("请逐条提交帖子的即时回答")
                     if manual_read:
                         read_posts = state.get("read_posts", {})
                         if not all(read_posts.get(post_id, False) for post_id in posts):
@@ -341,7 +374,7 @@ def exchange(path, config, packet, *, mode="preview", condition_id=None):
                         state["phase"] = "post"
                 elif kind not in {"session_start", "post_open", "post_leave"}:
                     raise ValueError("未知事件")
-                event = {**event, "condition_id": state.get("condition_id", condition["id"]), "mode": state.get("mode", "preview"), "config_version": config["config_version"]}
+                event = {**event, "experiment_id": config["experiment_id"], "condition_id": state.get("condition_id", condition["id"]), "mode": state.get("mode", "preview"), "config_version": config["config_version"]}
                 encoded = json.dumps(event, ensure_ascii=False, allow_nan=False)
                 if len(encoded) > 12000:
                     raise ValueError("事件过大")
@@ -365,6 +398,11 @@ def public_config(config):
     for author in result["stimuli"]["authors"]:
         author["avatar"] = asset_url(author.get("avatar") or "assets/avatar-default.svg")
     for post in result["stimuli"]["posts"]:
+        if result.get("consent_pages"):
+            names = {a["id"]: a["display_name"] for a in result["stimuli"]["authors"]}
+            post["measure_names"] = {q["id"]: names[c["author_id"]] for c in result["stimuli"]["comments"]
+                                     if c["post_id"] == post["id"] for q in result["instant_questions"]
+                                     if c.get("research_role") == q["role"]}
         if mask_counts:
             post["mask_reaction_counts"] = True
         for media in post.get("media", []):

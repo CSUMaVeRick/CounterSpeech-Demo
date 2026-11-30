@@ -98,6 +98,7 @@ def completed_session_data(db, participant, config, state):
         "submitted_at": state["submitted_at"],
         "pre_answers": state["pre_answers"],
         "post_answers": state["post_answers"],
+        "instant_answers": state.get("instant_answers", {}),
         "posts": [
             {"post_id": post_id, "text": posts[post_id]["text"], "read": read_posts.get(post_id),
              "initial_likes": posts[post_id]["initial_likes"], "initial_dislikes": posts[post_id].get("initial_dislikes", 0),
